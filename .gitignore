@@ -1,0 +1,5 @@
+node_modules/
+out/
+*.vsix
+# NEVER commit the license signing key
+private-key.pem

@@ -1,0 +1,67 @@
+{
+  "name": "context-doctor",
+  "displayName": "Context Doctor",
+  "description": "See what your repo costs in AI context tokens, and lint CLAUDE.md / AGENTS.md / .cursorrules. Runs 100% locally.",
+  "version": "0.1.0",
+  "publisher": "your-publisher-id",
+  "license": "SEE LICENSE IN LICENSE.txt",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other", "Linters"],
+  "keywords": ["ai", "tokens", "context", "claude", "copilot", "cursor", "agents.md", "lint"],
+  "main": "./out/extension.js",
+  "bin": { "context-doctor": "./out/cli.js" },
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "contextDoctor.refresh", "title": "Context Doctor: Refresh Token Heatmap", "icon": "$(refresh)" },
+      { "command": "contextDoctor.lint", "title": "Context Doctor: Lint AI Instruction Files" },
+      { "command": "contextDoctor.generateIgnore", "title": "Context Doctor: Generate Ignore File (Pro)" },
+      { "command": "contextDoctor.copyContextPack", "title": "Context Doctor: Copy Context Pack" },
+      { "command": "contextDoctor.activateLicense", "title": "Context Doctor: Activate Pro License" }
+    ],
+    "views": {
+      "explorer": [
+        { "id": "contextDoctor.heatmap", "name": "Context Doctor" }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        { "command": "contextDoctor.refresh", "when": "view == contextDoctor.heatmap", "group": "navigation" }
+      ]
+    },
+    "configuration": {
+      "title": "Context Doctor",
+      "properties": {
+        "contextDoctor.topN": {
+          "type": "number", "default": 20, "minimum": 5, "maximum": 200,
+          "description": "How many of the largest files to show in the heatmap."
+        },
+        "contextDoctor.maxFiles": {
+          "type": "number", "default": 20000,
+          "description": "Safety cap on the number of files scanned."
+        },
+        "contextDoctor.instructionFileWarnTokens": {
+          "type": "number", "default": 2000,
+          "description": "Warn when an AI instruction file exceeds this many estimated tokens."
+        },
+        "contextDoctor.instructionFileErrorTokens": {
+          "type": "number", "default": 5000,
+          "description": "Error when an AI instruction file exceeds this many estimated tokens."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile",
+    "package": "vsce package",
+    "test:core": "node tools/smoke-test.js",
+    "test": "npm run compile && node tools/smoke-test.js && node --test tools/lint.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}
