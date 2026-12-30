@@ -7,6 +7,11 @@ import { FileStat, ScanResult } from './scanner';
 /** Ignore files that AI tools read. The first existing one is the default target for new entries. */
 export const IGNORE_FILES = ['.claudeignore', '.cursorignore', '.aiignore'];
 
+/** Findings a free-tier user can see. Pro (and development mode) is unlimited. */
+export const FREE_FINDING_CAP = 3;
+
+const SEVERITY_RANK: Record<LintIssue['severity'], number> = { error: 0, warning: 1, info: 2 };
+
 export interface InstructionFileInfo {
   relPath: string;
   tokens: number;
@@ -29,7 +34,10 @@ export interface Analysis {
   /** Scanned files minus anything the user's ignore files already exclude, largest first. */
   files: FileStat[];
   ignoredCount: number;
+  /** Findings the user may see (all of them for Pro; the top `cap` by severity for free). */
   issues: LintIssue[];
+  /** Findings withheld by the free-tier cap. `summary` still counts them, so health is never overstated. */
+  hiddenIssues: number;
   instructionFiles: InstructionFileInfo[];
   /** Estimated tokens paid on every request: the sum of all instruction files. */
   alwaysLoadedTokens: number;
@@ -45,6 +53,20 @@ export function summarize(issues: LintIssue[]): Summary {
   const infos = issues.filter(i => i.severity === 'info').length;
   const worst: Health = errors > 0 ? 'error' : warnings > 0 ? 'warning' : infos > 0 ? 'info' : 'ok';
   return { errors, warnings, infos, total: issues.length, worst };
+}
+
+/**
+ * Keeps the `cap` most severe findings (ties: file, then line). `cap` undefined means unlimited.
+ * Returns the visible findings in their original order plus how many were withheld.
+ */
+export function capFindings(issues: LintIssue[], cap: number | undefined): { visible: LintIssue[]; hidden: number } {
+  if (cap === undefined || issues.length <= cap) {
+    return { visible: issues, hidden: 0 };
+  }
+  const ranked = [...issues].sort((a, b) =>
+    SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || a.file.localeCompare(b.file) || a.line - b.line);
+  const keep = new Set(ranked.slice(0, Math.max(0, cap)));
+  return { visible: issues.filter(i => keep.has(i)), hidden: issues.length - keep.size };
 }
 
 /**
@@ -120,17 +142,20 @@ export function buildAnalysis(
   scan: ScanResult,
   issues: LintIssue[],
   instructionFiles: InstructionFileInfo[],
-  ignorePatterns: string[]
+  ignorePatterns: string[],
+  findingCap?: number
 ): Analysis {
   const regs = ignorePatterns.map(globToRegExp);
   const files = scan.files.filter(f => !regs.some(r => r.test(f.relPath)));
   const suggestions = suggestIgnore({ ...scan, files });
+  const { visible, hidden } = capFindings(issues, findingCap);
   return {
     root,
     scan,
     files,
     ignoredCount: scan.files.length - files.length,
-    issues,
+    issues: visible,
+    hiddenIssues: hidden,
     instructionFiles,
     alwaysLoadedTokens: instructionFiles.reduce((s, f) => s + f.tokens, 0),
     suggestions,

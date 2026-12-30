@@ -81,7 +81,7 @@ export class HeatmapProvider implements vscode.TreeDataProvider<Node>, vscode.Di
       : s.total === 0
         ? 'Healthy: no instruction-file issues'
         : `${s.errors} error${s.errors === 1 ? '' : 's'} · ${s.warnings} warning${s.warnings === 1 ? '' : 's'} · ${s.infos} hint${s.infos === 1 ? '' : 's'}`;
-    const n = leaf(text, undefined, this.service.scanning ? new vscode.ThemeIcon('sync~spin') : WORST_ICON[s.worst]);
+    const n = leaf(text, a.hiddenIssues > 0 ? `+${a.hiddenIssues} locked` : undefined, this.service.scanning ? new vscode.ThemeIcon('sync~spin') : WORST_ICON[s.worst]);
     n.tooltip = `~${formatTokens(a.scan.totalTokens)} tokens (estimate) across ${a.scan.files.length} files. Click to open the dashboard.`;
     n.command = { command: 'contextDoctor.openDashboard', title: 'Open dashboard' };
     return n;
@@ -111,6 +111,12 @@ export class HeatmapProvider implements vscode.TreeDataProvider<Node>, vscode.Di
       });
       return n;
     });
+    if (a.hiddenIssues > 0) {
+      const lock = leaf(`${a.hiddenIssues} more finding${a.hiddenIssues === 1 ? '' : 's'} hidden`, 'unlock with Pro', new vscode.ThemeIcon('lock'));
+      lock.tooltip = 'The free tier shows the most severe findings only. Activate a Pro license to see all of them.';
+      lock.command = { command: 'contextDoctor.activateLicense', title: 'Activate Pro' };
+      files.push(lock);
+    }
     const g = group(`Always-loaded context · ~${formatTokens(a.alwaysLoadedTokens)} tokens/request`, files, true);
     g.tooltip = 'Instruction files are read by AI agents on (nearly) every request, so their size is paid repeatedly. Estimate: tools differ in which files they load.';
     return g;

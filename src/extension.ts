@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { AnalysisService } from './analysisService';
-import { Analysis, appendIgnoreEntry, IGNORE_FILES } from './core/analysis';
+import { Analysis, appendIgnoreEntry, FREE_FINDING_CAP, IGNORE_FILES } from './core/analysis';
 import { renderIgnoreFile } from './core/ignore';
 import { estimateTokens, formatTokens } from './core/tokenizer';
 import { LintIssue } from './core/lint';
@@ -27,7 +27,11 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   const gate = new LicenseGate(ctx);
   await gate.init();
 
-  const service = new AnalysisService();
+  // Free tier: capped lint findings. Pro: unlimited. Development mode (F5 / Extension Development
+  // Host) is unlimited too. This uses VS Code's own mode flag, not a setting, so an installed
+  // build has no switch that bypasses the license.
+  const devMode = ctx.extensionMode === vscode.ExtensionMode.Development;
+  const service = new AnalysisService(() => (devMode || gate.isPro ? undefined : FREE_FINDING_CAP));
   const provider = new HeatmapProvider(service, () => cfg().get<number>('topN', 20));
   const dashboard = new Dashboard(service);
   const diagnostics = vscode.languages.createDiagnosticCollection('contextDoctor');
@@ -72,6 +76,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   ctx.subscriptions.push(
     service, provider, dashboard, diagnostics, status,
     service.onDidChange(publish),
+    gate.onDidChange(() => service.refreshLint()),
     vscode.window.registerTreeDataProvider('contextDoctor.heatmap', provider),
     vscode.languages.registerCodeActionsProvider({ scheme: 'file' }, new LintFixProvider(), {
       providedCodeActionKinds: LintFixProvider.kinds
@@ -113,9 +118,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       void vscode.window.showInformationMessage(
         a.instructionFiles.length === 0
           ? 'Context Doctor: no AI instruction files found (CLAUDE.md, AGENTS.md, .cursorrules, ...).'
-          : a.issues.length === 0
+          : a.summary.total === 0
             ? 'Context Doctor: no issues found in AI instruction files.'
-            : `Context Doctor: ${a.issues.length} issue(s) found. See the Problems panel.`
+            : `Context Doctor: ${a.summary.total} issue(s) found${a.hiddenIssues ? `; showing ${a.issues.length}, ${a.hiddenIssues} more with Pro` : ''}. See the Problems panel.`
       );
       if (a.issues.length > 0) {
         void vscode.commands.executeCommand('workbench.actions.view.problems');

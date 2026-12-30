@@ -33,6 +33,9 @@ export function renderDashboardHtml(a: Analysis | undefined, nonce: string, cspS
   const card = (label: string, value: string, cls = '') =>
     `<div class="card ${cls}"><div class="value">${escapeHtml(value)}</div><div class="label">${escapeHtml(label)}</div></div>`;
 
+  const locked = a.hiddenIssues === 0 ? '' : `<div class="locked"><strong>${a.hiddenIssues} more finding${a.hiddenIssues === 1 ? '' : 's'} hidden.</strong>
+The free tier shows the most severe findings only. <button id="activate" class="primary">Activate Pro to see all</button></div>`;
+
   const findings = a.instructionFiles.length === 0 ? '' : a.instructionFiles.map(f => {
     const issues = a.issues.filter(i => i.file === f.relPath).sort((x, y) => x.line - y.line);
     const rows = issues.length === 0
@@ -66,7 +69,7 @@ ${card('Errors', String(s.errors), s.errors ? 'error' : '')}
 ${card('Warnings', String(s.warnings), s.warnings ? 'warning' : '')}
 ${card('Potential savings (est.)', '~' + formatTokens(a.potentialSavings))}
 </div>
-<h2>Instruction files</h2>${findings || '<p class="muted">Create a CLAUDE.md or AGENTS.md to get lint feedback.</p>'}
+<h2>Instruction files</h2>${locked}${findings || '<p class="muted">Create a CLAUDE.md or AGENTS.md to get lint feedback.</p>'}
 <h2>Biggest files${a.ignoredCount ? ` <span class="muted">(${a.ignoredCount} already ignored)</span>` : ''}</h2>${bars || '<p class="muted">Nothing to show.</p>'}
 ${suggestions}
 <p class="muted foot">Token counts are estimates (~4 characters per token). Scanned ${a.scan.files.length} files${a.scan.skippedDirs.length ? `; not counted: ${escapeHtml(a.scan.skippedDirs.join(', '))}` : ''}.</p>`;
@@ -96,6 +99,7 @@ button.link{background:none;color:var(--vscode-textLink-foreground);padding:0;te
 .bar-row{display:grid;grid-template-columns:minmax(120px,2fr) 3fr 60px auto;gap:8px;align-items:center;padding:2px 0}
 .bar-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar{width:100%;height:12px}
 .bar .track{fill:var(--vscode-editor-inactiveSelectionBackground)}.bar .fill{fill:var(--vscode-charts-orange)}
+.locked{border:1px dashed var(--vscode-charts-yellow);border-radius:6px;padding:8px 12px;margin:8px 0}.locked button{margin-left:8px;margin-top:0}
 .bar-val{text-align:right;font-variant-numeric:tabular-nums}.foot{margin-top:24px}
 `;
 
@@ -105,6 +109,7 @@ document.addEventListener('click', e => {
   const t = e.target.closest('button');
   if (!t) return;
   if (t.id === 'refresh') vscode.postMessage({ type: 'refresh' });
+  else if (t.id === 'activate') vscode.postMessage({ type: 'activate' });
   else if (t.id === 'gen') vscode.postMessage({ type: 'generateIgnore' });
   else if (t.dataset.open) vscode.postMessage({ type: 'open', file: t.dataset.open, line: Number(t.dataset.line) || 1 });
   else if (t.dataset.ignore) vscode.postMessage({ type: 'ignore', file: t.dataset.ignore });

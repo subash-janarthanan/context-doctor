@@ -45,6 +45,9 @@ export class Dashboard implements vscode.Disposable {
       case 'refresh':
         void this.service.refreshAll();
         break;
+      case 'activate':
+        void vscode.commands.executeCommand('contextDoctor.activateLicense');
+        break;
       case 'generateIgnore':
         void vscode.commands.executeCommand('contextDoctor.generateIgnore');
         break;

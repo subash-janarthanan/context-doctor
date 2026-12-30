@@ -19,13 +19,19 @@ The sidebar section **Context Doctor** (Explorer) and the status bar show, witho
 | Feature | Free | Pro |
 |---|---|---|
 | Token heatmap, health summary, dashboard | ✅ | ✅ |
-| Instruction-file linter + editor diagnostics (unlimited) | ✅ | ✅ |
-| Quick fixes for duplicate lines / stale paths | ✅ | ✅ |
+| Instruction-file linter + editor diagnostics | Top 3 findings by severity | Unlimited |
+| Quick fixes for duplicate lines / stale paths | ✅ (on visible findings) | ✅ |
 | Copy a "context pack" with a token total | ✅ | ✅ |
 | Ignore-file generator and per-file Ignore button | — | ✅ |
 | CI CLI (`context-doctor check`) | — | ✅ (add your own gate) |
 
 Setting `contextDoctor.autoLint` (default on) controls re-linting while you edit.
+
+**Free-tier limit.** Free users see the 3 most severe findings; the rest appear as "N more hidden, unlock with Pro".
+The health summary still counts every finding, so it never reports "healthy" while findings are hidden.
+The cap is `FREE_FINDING_CAP` in `src/core/analysis.ts`.
+**Development mode** (F5 / Extension Development Host) is unlimited, detected through VS Code's extension mode,
+so an installed build has no setting that bypasses the license.
 
 ## Develop
 

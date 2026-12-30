@@ -16,6 +16,9 @@ const cfg = () => vscode.workspace.getConfiguration('contextDoctor');
  * - Lint-only refresh (cheap): instruction files edited or saved. Uses the editor's unsaved text.
  */
 export class AnalysisService implements vscode.Disposable {
+  /** @param findingCap returns the max findings to expose, or undefined for unlimited (Pro / dev). */
+  constructor(private readonly findingCap: () => number | undefined = () => undefined) {}
+
   private readonly emitter = new vscode.EventEmitter<Analysis | undefined>();
   readonly onDidChange = this.emitter.event;
 
@@ -142,7 +145,7 @@ export class AnalysisService implements vscode.Disposable {
     if (!this.scan) {
       return;
     }
-    this.current = buildAnalysis(root, this.scan, this.issues, this.instructionFiles, loadIgnorePatterns(root));
+    this.current = buildAnalysis(root, this.scan, this.issues, this.instructionFiles, loadIgnorePatterns(root), this.findingCap());
     this.emitter.fire(this.current);
   }
 

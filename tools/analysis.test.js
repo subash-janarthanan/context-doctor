@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const {
-  globToRegExp, appendIgnoreEntry, summarize, buildAnalysis
+  globToRegExp, appendIgnoreEntry, summarize, buildAnalysis, capFindings, FREE_FINDING_CAP
 } = require('../out/core/analysis');
 const { findToken } = require('../out/core/text');
 const { renderDashboardHtml, escapeHtml } = require('../out/core/dashboardHtml');
@@ -84,4 +84,43 @@ test('dashboard: escapes untrusted text, sets a strict CSP, has no inline event 
 
 test('dashboard: renders an empty state without a workspace', () => {
   assert.match(renderDashboardHtml(undefined, 'N', 'x'), /Open a folder/);
+});
+
+const mkIssue = (severity, file, line) => ({ file, line, rule: 'r', severity, message: `${severity}@${file}:${line}` });
+
+test('capFindings: unlimited when cap is undefined or not exceeded', () => {
+  const issues = [mkIssue('info', 'A.md', 1), mkIssue('error', 'A.md', 2)];
+  assert.deepStrictEqual(capFindings(issues, undefined), { visible: issues, hidden: 0 });
+  assert.deepStrictEqual(capFindings(issues, 2), { visible: issues, hidden: 0 });
+});
+
+test('capFindings: keeps the most severe, ties broken by file then line; preserves original order', () => {
+  const issues = [
+    mkIssue('info', 'A.md', 1), mkIssue('warning', 'B.md', 5), mkIssue('error', 'B.md', 9),
+    mkIssue('error', 'A.md', 7), mkIssue('warning', 'A.md', 3)
+  ];
+  const { visible, hidden } = capFindings(issues, 3);
+  assert.strictEqual(hidden, 2);
+  assert.deepStrictEqual(visible.map(i => i.message), ['error@B.md:9', 'error@A.md:7', 'warning@A.md:3']);
+});
+
+test('buildAnalysis: free cap hides findings but the summary still counts them (never "healthy")', () => {
+  const many = Array.from({ length: 6 }, (_, i) => mkIssue('warning', 'CLAUDE.md', i + 1));
+  const a = buildAnalysis('/r', scan([file('a.ts', 1)]), many, [{ relPath: 'CLAUDE.md', tokens: 5 }], [], FREE_FINDING_CAP);
+  assert.strictEqual(a.issues.length, FREE_FINDING_CAP);
+  assert.strictEqual(a.hiddenIssues, 6 - FREE_FINDING_CAP);
+  assert.strictEqual(a.summary.total, 6);
+  assert.strictEqual(a.summary.worst, 'warning');
+  const pro = buildAnalysis('/r', scan([file('a.ts', 1)]), many, [{ relPath: 'CLAUDE.md', tokens: 5 }], []);
+  assert.strictEqual(pro.issues.length, 6);
+  assert.strictEqual(pro.hiddenIssues, 0);
+});
+
+test('dashboard: shows the locked-findings notice only when findings are hidden', () => {
+  const many = Array.from({ length: 5 }, (_, i) => mkIssue('warning', 'CLAUDE.md', i + 1));
+  const free = buildAnalysis('/r', scan([]), many, [{ relPath: 'CLAUDE.md', tokens: 5 }], [], 3);
+  assert.match(renderDashboardHtml(free, 'N', 'x'), /2 more findings hidden/);
+  assert.match(renderDashboardHtml(free, 'N', 'x'), /id="activate"/);
+  const pro = buildAnalysis('/r', scan([]), many, [{ relPath: 'CLAUDE.md', tokens: 5 }], []);
+  assert.ok(!renderDashboardHtml(pro, 'N', 'x').includes('id="activate"'));
 });
