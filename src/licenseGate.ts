@@ -2,9 +2,8 @@ import * as vscode from 'vscode';
 import { LicenseInfo, verifyLicense } from './core/license';
 
 const SECRET_KEY = 'contextDoctor.licenseKey';
-const LINT_STATE_KEY = 'contextDoctor.lintRuns';
 
-/** Free-tier limits and Pro unlocking. The key is kept in VS Code SecretStorage. */
+/** Pro unlocking (linting is unlimited for everyone). The key is kept in VS Code SecretStorage. */
 export class LicenseGate {
   private info: LicenseInfo = { valid: false };
 
@@ -54,21 +53,5 @@ export class LicenseGate {
       await this.activate();
     }
     return this.isPro;
-  }
-
-  /** Free tier gets one lint run per calendar day; Pro is unlimited. */
-  async consumeLintRun(): Promise<boolean> {
-    if (this.isPro) {
-      return true;
-    }
-    const today = new Date().toISOString().slice(0, 10);
-    const state = this.ctx.globalState.get<{ date: string; count: number }>(LINT_STATE_KEY);
-    const count = state && state.date === today ? state.count : 0;
-    if (count >= 1) {
-      await this.requirePro('Unlimited lint runs');
-      return this.isPro;
-    }
-    await this.ctx.globalState.update(LINT_STATE_KEY, { date: today, count: count + 1 });
-    return true;
   }
 }

@@ -1,18 +1,17 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { renderIgnoreFile, suggestIgnore } from './core/ignore';
-import { LintIssue, lintWorkspace } from './core/lint';
-import { scanWorkspace, ScanResult } from './core/scanner';
+import { AnalysisService } from './analysisService';
+import { Analysis, appendIgnoreEntry, IGNORE_FILES } from './core/analysis';
+import { renderIgnoreFile } from './core/ignore';
 import { estimateTokens, formatTokens } from './core/tokenizer';
+import { LintIssue } from './core/lint';
+import { Dashboard } from './dashboard';
 import { LicenseGate } from './licenseGate';
+import { DIAGNOSTIC_SOURCE, LintFixProvider } from './quickFixes';
 import { HeatmapProvider } from './treeProvider';
 
 const cfg = () => vscode.workspace.getConfiguration('contextDoctor');
-
-function workspaceRoot(): string | undefined {
-  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-}
 
 const SEVERITY: Record<LintIssue['severity'], vscode.DiagnosticSeverity> = {
   error: vscode.DiagnosticSeverity.Error,
@@ -20,115 +19,195 @@ const SEVERITY: Record<LintIssue['severity'], vscode.DiagnosticSeverity> = {
   info: vscode.DiagnosticSeverity.Information
 };
 
+/** Instruction files and ignore files: changes here re-run the (cheap) lint. */
+const WATCH_GLOB =
+  '{CLAUDE.md,AGENTS.md,GEMINI.md,.cursorrules,.windsurfrules,.github/copilot-instructions.md,.cursor/rules/*,.claudeignore,.cursorignore,.aiignore}';
+
 export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   const gate = new LicenseGate(ctx);
   await gate.init();
 
-  const provider = new HeatmapProvider(() => cfg().get<number>('topN', 20));
+  const service = new AnalysisService();
+  const provider = new HeatmapProvider(service, () => cfg().get<number>('topN', 20));
+  const dashboard = new Dashboard(service);
   const diagnostics = vscode.languages.createDiagnosticCollection('contextDoctor');
-  let lastScan: ScanResult | undefined;
+  const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
+  status.command = 'contextDoctor.openDashboard';
 
-  const refresh = async (): Promise<ScanResult | undefined> => {
-    const root = workspaceRoot();
-    if (!root) {
-      provider.setResult(undefined);
-      return undefined;
+  const publish = (a: Analysis | undefined): void => {
+    diagnostics.clear();
+    if (!a) {
+      status.hide();
+      return;
     }
-    provider.setScanning();
-    // Yield so the "Scanning…" state paints before the synchronous walk begins.
-    await new Promise(r => setTimeout(r, 10));
-    lastScan = scanWorkspace(root, { maxFiles: cfg().get<number>('maxFiles', 20000) });
-    provider.setResult(lastScan);
-    return lastScan;
+    const byFile = new Map<string, vscode.Diagnostic[]>();
+    for (const i of a.issues) {
+      const line = Math.max(0, i.line - 1);
+      const d = new vscode.Diagnostic(new vscode.Range(line, 0, line, 1000), i.message, SEVERITY[i.severity]);
+      d.source = DIAGNOSTIC_SOURCE;
+      d.code = i.rule;
+      const list = byFile.get(i.file) ?? [];
+      list.push(d);
+      byFile.set(i.file, list);
+    }
+    for (const [rel, list] of byFile) {
+      diagnostics.set(vscode.Uri.file(path.join(a.root, rel)), list);
+    }
+
+    const s = a.summary;
+    const parts = [`$(pulse) ${formatTokens(a.alwaysLoadedTokens)} always-loaded`];
+    if (s.errors) {
+      parts.push(`$(error) ${s.errors}`);
+    }
+    if (s.warnings) {
+      parts.push(`$(warning) ${s.warnings}`);
+    }
+    status.text = parts.join('  ');
+    status.tooltip = `Context Doctor: ~${formatTokens(a.alwaysLoadedTokens)} tokens (estimate) of AI instruction files are loaded on every request. Click to open the dashboard.`;
+    status.show();
   };
 
-  ctx.subscriptions.push(
-    diagnostics,
-    vscode.window.registerTreeDataProvider('contextDoctor.heatmap', provider),
+  const autoLint = () => cfg().get<boolean>('autoLint', true);
 
-    vscode.commands.registerCommand('contextDoctor.refresh', () => refresh()),
+  ctx.subscriptions.push(
+    service, provider, dashboard, diagnostics, status,
+    service.onDidChange(publish),
+    vscode.window.registerTreeDataProvider('contextDoctor.heatmap', provider),
+    vscode.languages.registerCodeActionsProvider({ scheme: 'file' }, new LintFixProvider(), {
+      providedCodeActionKinds: LintFixProvider.kinds
+    }),
+
+    // Auto-lint: follows typing/saving in instruction files, and file-system changes made elsewhere.
+    vscode.workspace.onDidChangeTextDocument(e => {
+      if (autoLint() && e.contentChanges.length > 0 && service.isInstructionFile(e.document.uri)) {
+        service.scheduleLint();
+      }
+    }),
+    vscode.workspace.onDidSaveTextDocument(doc => {
+      if (autoLint() && service.isInstructionFile(doc.uri)) {
+        service.scheduleLint(100);
+      }
+    }),
+    vscode.workspace.onDidCreateFiles(() => service.scheduleFull()),
+    vscode.workspace.onDidDeleteFiles(() => service.scheduleFull()),
+    vscode.workspace.onDidRenameFiles(() => service.scheduleFull()),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => void service.refreshAll()),
+    vscode.workspace.onDidChangeConfiguration(e => {
+      if (e.affectsConfiguration('contextDoctor')) {
+        service.scheduleLint(200);
+      }
+    }),
+
+    vscode.commands.registerCommand('contextDoctor.refresh', () => service.refreshAll()),
+    vscode.commands.registerCommand('contextDoctor.openDashboard', () => dashboard.show()),
 
     vscode.commands.registerCommand('contextDoctor.lint', async () => {
-      const root = workspaceRoot();
-      if (!root) {
+      if (!service.root) {
         void vscode.window.showWarningMessage('Open a folder first.');
         return;
       }
-      if (!(await gate.consumeLintRun())) {
+      const a = service.analysis ? (service.refreshLint(), service.analysis) : await service.refreshAll();
+      if (!a) {
         return;
       }
-      const issues = lintWorkspace(root, {
-        warnTokens: cfg().get<number>('instructionFileWarnTokens', 2000),
-        errorTokens: cfg().get<number>('instructionFileErrorTokens', 5000)
-      });
-      diagnostics.clear();
-      const byFile = new Map<string, vscode.Diagnostic[]>();
-      for (const i of issues) {
-        const line = Math.max(0, i.line - 1);
-        const d = new vscode.Diagnostic(new vscode.Range(line, 0, line, 200), i.message, SEVERITY[i.severity]);
-        d.source = 'Context Doctor';
-        d.code = i.rule;
-        const list = byFile.get(i.file) ?? [];
-        list.push(d);
-        byFile.set(i.file, list);
-      }
-      for (const [rel, list] of byFile) {
-        diagnostics.set(vscode.Uri.file(path.join(root, rel)), list);
-      }
       void vscode.window.showInformationMessage(
-        issues.length === 0
-          ? 'Context Doctor: no issues found in AI instruction files.'
-          : `Context Doctor: ${issues.length} issue(s) found. See the Problems panel.`
+        a.instructionFiles.length === 0
+          ? 'Context Doctor: no AI instruction files found (CLAUDE.md, AGENTS.md, .cursorrules, ...).'
+          : a.issues.length === 0
+            ? 'Context Doctor: no issues found in AI instruction files.'
+            : `Context Doctor: ${a.issues.length} issue(s) found. See the Problems panel.`
       );
+      if (a.issues.length > 0) {
+        void vscode.commands.executeCommand('workbench.actions.view.problems');
+      }
+    }),
+
+    // Open a workspace-relative file at a line (used by tree items and dashboard links).
+    vscode.commands.registerCommand('contextDoctor.revealIssue', async (file: unknown, line: unknown) => {
+      const root = service.root;
+      if (!root || typeof file !== 'string') {
+        return;
+      }
+      const abs = path.resolve(root, file);
+      if (abs !== root && !abs.startsWith(root + path.sep)) {
+        return; // never open anything outside the workspace
+      }
+      const n = Math.max(0, (typeof line === 'number' ? line : 1) - 1);
+      const pos = new vscode.Position(n, 0);
+      await vscode.window.showTextDocument(vscode.Uri.file(abs), { selection: new vscode.Range(pos, pos) });
     }),
 
     vscode.commands.registerCommand('contextDoctor.generateIgnore', async () => {
       if (!(await gate.requirePro('Ignore-file generation'))) {
         return;
       }
-      const root = workspaceRoot();
+      const root = service.root;
       if (!root) {
         return;
       }
-      const scan = lastScan ?? (await refresh());
-      if (!scan) {
+      const a = service.analysis ?? (await service.refreshAll());
+      if (!a) {
         return;
       }
-      const suggestions = suggestIgnore(scan);
-      if (suggestions.length === 0) {
+      if (a.suggestions.length === 0) {
         void vscode.window.showInformationMessage('Nothing obvious to ignore — nice and lean.');
         return;
       }
-      const target = await vscode.window.showQuickPick(
-        ['.claudeignore', '.cursorignore', '.aiignore'],
-        { title: 'Write suggestions to which ignore file?' }
-      );
+      const target = await vscode.window.showQuickPick(IGNORE_FILES, { title: 'Write suggestions to which ignore file?' });
       if (!target) {
         return;
       }
       const targetPath = path.join(root, target);
       if (fs.existsSync(targetPath)) {
         const ok = await vscode.window.showWarningMessage(
-          `${target} already exists. Overwrite it?`, { modal: true }, 'Overwrite'
+          `${target} already exists. Overwrite it? (Use the per-file Ignore button to append instead.)`, { modal: true }, 'Overwrite'
         );
         if (ok !== 'Overwrite') {
           return;
         }
       }
-      fs.writeFileSync(targetPath, renderIgnoreFile(suggestions), 'utf8');
-      const saved = suggestions.reduce((s, x) => s + x.tokensSaved, 0);
-      void vscode.window.showInformationMessage(`Wrote ${target}: could save ~${formatTokens(saved)} tokens (estimate).`);
+      fs.writeFileSync(targetPath, renderIgnoreFile(a.suggestions), 'utf8');
+      void vscode.window.showInformationMessage(`Wrote ${target}: could save ~${formatTokens(a.potentialSavings)} tokens (estimate).`);
       void vscode.window.showTextDocument(vscode.Uri.file(targetPath));
+      service.refreshLint(); // re-reads ignore patterns; no new directory walk needed
+    }),
+
+    // Appends one entry to an ignore file; never rewrites existing lines.
+    vscode.commands.registerCommand('contextDoctor.ignoreFile', async (arg: unknown) => {
+      const rel = typeof arg === 'string' ? arg : (arg as { relPath?: unknown } | undefined)?.relPath;
+      const root = service.root;
+      const a = service.analysis;
+      if (!root || !a || typeof rel !== 'string' || !a.files.some(f => f.relPath === rel)) {
+        return;
+      }
+      if (!(await gate.requirePro('Ignore-file generation'))) {
+        return;
+      }
+      const target = IGNORE_FILES.find(n => fs.existsSync(path.join(root, n)))
+        ?? await vscode.window.showQuickPick(IGNORE_FILES, { title: `Add ${rel} to which ignore file?` });
+      if (!target) {
+        return;
+      }
+      const targetPath = path.join(root, target);
+      const existing = fs.existsSync(targetPath) ? fs.readFileSync(targetPath, 'utf8') : '';
+      const next = appendIgnoreEntry(existing, `/${rel}`);
+      if (next === undefined) {
+        void vscode.window.showInformationMessage(`${rel} is already listed in ${target}.`);
+        return;
+      }
+      fs.writeFileSync(targetPath, next, 'utf8');
+      void vscode.window.showInformationMessage(`Added /${rel} to ${target}.`);
+      service.refreshLint();
     }),
 
     vscode.commands.registerCommand('contextDoctor.copyContextPack', async () => {
-      const scan = lastScan ?? (await refresh());
-      if (!scan) {
+      const a = service.analysis ?? (await service.refreshAll());
+      if (!a) {
         void vscode.window.showWarningMessage('Open a folder first.');
         return;
       }
       const picks = await vscode.window.showQuickPick(
-        scan.files.slice(0, 200).map(f => ({ label: f.relPath, description: `~${formatTokens(f.tokens)} tokens`, file: f })),
+        a.files.slice(0, 200).map(f => ({ label: f.relPath, description: `~${formatTokens(f.tokens)} tokens`, file: f })),
         { canPickMany: true, title: 'Select files for the context pack', placeHolder: 'Largest files first' }
       );
       if (!picks || picks.length === 0) {
@@ -148,7 +227,19 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     vscode.commands.registerCommand('contextDoctor.activateLicense', () => gate.activate())
   );
 
-  void refresh();
+  // File-system watcher for instruction/ignore files edited outside VS Code (git checkout, other tools).
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  if (folder) {
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, WATCH_GLOB));
+    ctx.subscriptions.push(
+      watcher,
+      watcher.onDidChange(() => autoLint() && service.scheduleLint()),
+      watcher.onDidCreate(() => autoLint() && service.scheduleLint()),
+      watcher.onDidDelete(() => autoLint() && service.scheduleLint())
+    );
+  }
+
+  void service.refreshAll();
 }
 
 export function deactivate(): void {

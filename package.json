@@ -5,51 +5,146 @@
   "version": "0.1.0",
   "publisher": "your-publisher-id",
   "license": "SEE LICENSE IN LICENSE.txt",
-  "engines": { "vscode": "^1.85.0" },
-  "categories": ["Other", "Linters"],
-  "keywords": ["ai", "tokens", "context", "claude", "copilot", "cursor", "agents.md", "lint"],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Linters"
+  ],
+  "keywords": [
+    "ai",
+    "tokens",
+    "context",
+    "claude",
+    "copilot",
+    "cursor",
+    "agents.md",
+    "lint"
+  ],
   "main": "./out/extension.js",
-  "bin": { "context-doctor": "./out/cli.js" },
-  "activationEvents": ["onStartupFinished"],
+  "bin": {
+    "context-doctor": "./out/cli.js"
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
     "commands": [
-      { "command": "contextDoctor.refresh", "title": "Context Doctor: Refresh Token Heatmap", "icon": "$(refresh)" },
-      { "command": "contextDoctor.lint", "title": "Context Doctor: Lint AI Instruction Files" },
-      { "command": "contextDoctor.generateIgnore", "title": "Context Doctor: Generate Ignore File (Pro)" },
-      { "command": "contextDoctor.copyContextPack", "title": "Context Doctor: Copy Context Pack" },
-      { "command": "contextDoctor.activateLicense", "title": "Context Doctor: Activate Pro License" }
+      {
+        "command": "contextDoctor.refresh",
+        "title": "Context Doctor: Refresh Token Heatmap",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "contextDoctor.openDashboard",
+        "title": "Context Doctor: Open Dashboard",
+        "icon": "$(dashboard)"
+      },
+      {
+        "command": "contextDoctor.lint",
+        "title": "Context Doctor: Lint AI Instruction Files"
+      },
+      {
+        "command": "contextDoctor.generateIgnore",
+        "title": "Context Doctor: Generate Ignore File (Pro)"
+      },
+      {
+        "command": "contextDoctor.copyContextPack",
+        "title": "Context Doctor: Copy Context Pack"
+      },
+      {
+        "command": "contextDoctor.activateLicense",
+        "title": "Context Doctor: Activate Pro License"
+      },
+      {
+        "command": "contextDoctor.ignoreFile",
+        "title": "Add to Ignore File (Pro)",
+        "icon": "$(eye-closed)"
+      },
+      {
+        "command": "contextDoctor.revealIssue",
+        "title": "Context Doctor: Go to Issue"
+      }
     ],
     "views": {
       "explorer": [
-        { "id": "contextDoctor.heatmap", "name": "Context Doctor" }
+        {
+          "id": "contextDoctor.heatmap",
+          "name": "Context Doctor"
+        }
       ]
     },
     "menus": {
       "view/title": [
-        { "command": "contextDoctor.refresh", "when": "view == contextDoctor.heatmap", "group": "navigation" }
+        {
+          "command": "contextDoctor.openDashboard",
+          "when": "view == contextDoctor.heatmap",
+          "group": "navigation@1"
+        },
+        {
+          "command": "contextDoctor.refresh",
+          "when": "view == contextDoctor.heatmap",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "contextDoctor.ignoreFile",
+          "when": "view == contextDoctor.heatmap && viewItem == hog",
+          "group": "inline"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "contextDoctor.revealIssue",
+          "when": "false"
+        },
+        {
+          "command": "contextDoctor.ignoreFile",
+          "when": "false"
+        }
       ]
     },
     "configuration": {
       "title": "Context Doctor",
       "properties": {
         "contextDoctor.topN": {
-          "type": "number", "default": 20, "minimum": 5, "maximum": 200,
+          "type": "number",
+          "default": 20,
+          "minimum": 5,
+          "maximum": 200,
           "description": "How many of the largest files to show in the heatmap."
         },
         "contextDoctor.maxFiles": {
-          "type": "number", "default": 20000,
+          "type": "number",
+          "default": 20000,
           "description": "Safety cap on the number of files scanned."
         },
         "contextDoctor.instructionFileWarnTokens": {
-          "type": "number", "default": 2000,
+          "type": "number",
+          "default": 2000,
           "description": "Warn when an AI instruction file exceeds this many estimated tokens."
         },
         "contextDoctor.instructionFileErrorTokens": {
-          "type": "number", "default": 5000,
+          "type": "number",
+          "default": 5000,
           "description": "Error when an AI instruction file exceeds this many estimated tokens."
+        },
+        "contextDoctor.autoLint": {
+          "type": "boolean",
+          "default": true,
+          "description": "Re-lint AI instruction files automatically as you edit and save them."
         }
       }
-    }
+    },
+    "viewsWelcome": [
+      {
+        "view": "contextDoctor.heatmap",
+        "contents": "Open a folder to see what your repo costs in AI context tokens.\n[Open Folder](command:vscode.openFolder)",
+        "when": "workbenchState == empty"
+      }
+    ]
   },
   "scripts": {
     "compile": "tsc -p ./",
@@ -57,7 +152,7 @@
     "vscode:prepublish": "npm run compile",
     "package": "vsce package",
     "test:core": "node tools/smoke-test.js",
-    "test": "npm run compile && node tools/smoke-test.js && node --test tools/lint.test.js"
+    "test": "npm run compile && node tools/smoke-test.js && node --test tools/lint.test.js tools/analysis.test.js"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",

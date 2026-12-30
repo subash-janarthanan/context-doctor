@@ -8,13 +8,24 @@ Everything runs locally — no code leaves your machine.
 
 ## Features
 
+The sidebar section **Context Doctor** (Explorer) and the status bar show, without being asked:
+
+- **Health** of your AI instruction files (errors / warnings / hints), updated as you type and save.
+- **Always-loaded context**: the estimated tokens your instruction files cost on *every* request, with each finding nested under its file. Click a finding to jump to the line.
+- **Biggest files** not yet ignored, each with an **Ignore** button (appends to `.claudeignore` / `.cursorignore` / `.aiignore`).
+- **Dashboard** (click the health row, the status bar item, or run *Context Doctor: Open Dashboard*).
+- **Quick fixes** (lightbulb in the instruction file): remove a duplicate line, remove a stale path reference. Each edit shows a before/after preview first.
+
 | Feature | Free | Pro |
 |---|---|---|
-| Token heatmap (top files and folders) in the Explorer | ✅ | ✅ |
+| Token heatmap, health summary, dashboard | ✅ | ✅ |
+| Instruction-file linter + editor diagnostics (unlimited) | ✅ | ✅ |
+| Quick fixes for duplicate lines / stale paths | ✅ | ✅ |
 | Copy a "context pack" with a token total | ✅ | ✅ |
-| Instruction-file linter (too long, duplicates, contradictions, stale paths, vague rules) | 1 run/day | Unlimited |
-| Ignore-file generator (`.claudeignore`, `.cursorignore`, `.aiignore`) | — | ✅ |
+| Ignore-file generator and per-file Ignore button | — | ✅ |
 | CI CLI (`context-doctor check`) | — | ✅ (add your own gate) |
+
+Setting `contextDoctor.autoLint` (default on) controls re-linting while you edit.
 
 ## Develop
 
