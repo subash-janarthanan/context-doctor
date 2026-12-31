@@ -1,0 +1,68 @@
+name: Context Doctor instruction drift
+description: Detect new instruction drift in a pull request without executing the analyzed repository's commands.
+inputs:
+  repository:
+    description: Path to the checked-out repository with full Git history.
+    required: false
+    default: .
+  base:
+    description: Base branch commit SHA or ref. Analysis uses its merge base with head.
+    required: true
+  head:
+    description: Head commit SHA or ref, not the synthetic PR merge commit.
+    required: false
+    default: HEAD
+  annotation-prefix:
+    description: Checkout directory relative to the workflow workspace, if not checked out at its root.
+    required: false
+    default: ''
+outputs:
+  report-directory:
+    description: Directory containing JSON, Markdown, and patch reports, when analysis completed.
+    value: ${{ steps.paths.outputs.directory }}
+  exit-code:
+    description: 0 = no new drift, 1 = new drift, 2 = incomplete analysis or operational error.
+    value: ${{ steps.drift.outputs.exit-code }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: '22'
+    - name: Build pinned analyzer
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        npm ci --ignore-scripts --no-audit --no-fund
+        node node_modules/typescript/bin/tsc -p .
+    - name: Allocate report directory
+      id: paths
+      shell: bash
+      run: |
+        parent="$(mktemp -d "$RUNNER_TEMP/context-doctor.XXXXXX")"
+        echo "directory=$parent/reports" >> "$GITHUB_OUTPUT"
+    - name: Check instruction drift
+      id: drift
+      shell: bash
+      env:
+        DRIFT_TOOL: ${{ github.action_path }}
+        DRIFT_REPOSITORY: ${{ inputs.repository }}
+        DRIFT_BASE: ${{ inputs.base }}
+        DRIFT_HEAD: ${{ inputs.head }}
+        DRIFT_PREFIX: ${{ inputs.annotation-prefix }}
+        DRIFT_REPORTS: ${{ steps.paths.outputs.directory }}
+      run: |
+        args=(drift "$DRIFT_REPOSITORY" --base "$DRIFT_BASE" --head "$DRIFT_HEAD"
+          --format github --report-dir "$DRIFT_REPORTS")
+        if [ -n "$DRIFT_PREFIX" ]; then
+          args+=(--annotation-prefix "$DRIFT_PREFIX")
+        fi
+        set +e
+        node "$DRIFT_TOOL/out/cli.js" "${args[@]}"
+        status=$?
+        set -e
+        echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+        if [ -f "$DRIFT_REPORTS/instruction-drift.md" ]; then
+          cat "$DRIFT_REPORTS/instruction-drift.md" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit "$status"

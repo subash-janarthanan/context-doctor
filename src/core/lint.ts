@@ -28,6 +28,13 @@ const FIXED_INSTRUCTION_FILES = [
   '.github/copilot-instructions.md'
 ];
 
+/** Snapshot discovery also supports nested and path-scoped instruction files. */
+export function isInstructionPath(file: string): boolean {
+  return FIXED_INSTRUCTION_FILES.some(name => file === name || file.endsWith(`/${name}`)) ||
+    /(?:^|\/)(?:\.cursor\/rules|\.claude\/rules|\.windsurf\/rules)\/.+\.(?:md|mdc)$/.test(file) ||
+    /(?:^|\/)\.github\/instructions\/.+\.instructions\.md$/.test(file);
+}
+
 /** Returns relative paths of AI instruction files that exist under `root`. */
 export function findInstructionFiles(root: string): string[] {
   const found: string[] = [];

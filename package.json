@@ -152,7 +152,7 @@
     "vscode:prepublish": "npm run compile",
     "package": "vsce package",
     "test:core": "node tools/smoke-test.js",
-    "test": "npm run compile && node tools/smoke-test.js && node --test tools/lint.test.js tools/analysis.test.js"
+    "test": "npm run compile && node tools/smoke-test.js && node --test tools/lint.test.js tools/analysis.test.js tools/drift.test.js"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",

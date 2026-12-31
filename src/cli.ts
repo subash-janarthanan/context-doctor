@@ -9,6 +9,7 @@
 import { lintWorkspace } from './core/lint';
 import { scanWorkspace } from './core/scanner';
 import { formatTokens } from './core/tokenizer';
+import { runDrift } from './driftCli';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -17,8 +18,12 @@ function arg(name: string): string | undefined {
 
 function main(): number {
   const [cmd, maybeDir] = process.argv.slice(2);
+  if (cmd === 'drift') {
+    return runDrift(process.argv.slice(3));
+  }
   if (cmd !== 'check') {
-    console.error('Usage: context-doctor check [dir] [--max-instruction-tokens N] [--max-total-tokens N]');
+    console.error('Usage: context-doctor check [dir] [--max-instruction-tokens N] [--max-total-tokens N]\n' +
+      '       context-doctor drift [dir] --base <ref> [--head <ref>] [--format text|json|markdown|github]');
     return 2;
   }
   const root = maybeDir && !maybeDir.startsWith('--') ? maybeDir : '.';
